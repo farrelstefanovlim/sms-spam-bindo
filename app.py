@@ -1,17 +1,21 @@
 import html
+import io
 import os
 import re
 import warnings
 
 import gradio as gr
 import joblib
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from PIL import Image
 from Sastrawi.Stemmer.StemmerFactory import StemmerFactory
 from sklearn.metrics import classification_report, confusion_matrix
 
+matplotlib.use("Agg")
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 art = joblib.load("artifacts.joblib")
@@ -30,6 +34,7 @@ vec_final = art["vec_final"]
 
 stemmer = StemmerFactory().create_stemmer()
 
+
 def preprocess_indo(teks):
     teks = str(teks).lower()
     teks = re.sub(r"http\S+|www\.\S+", " url ", teks)
@@ -37,6 +42,7 @@ def preprocess_indo(teks):
     teks = re.sub(r"[^a-z\s]", " ", teks)
     teks = re.sub(r"\s+", " ", teks).strip()
     return stemmer.stem(teks)
+
 
 rep = classification_report(y_test, pred_eval, output_dict=True)
 metrik = {
@@ -59,18 +65,32 @@ tbl_holdout = df_hasil_holdout.copy()
 tbl_kfold = df_kfold_all.copy()
 tbl_fold10 = df_detail.copy()
 
-def buat_grafik():
+
+def buat_grafik_png():
     fig, ax = plt.subplots(figsize=(9, 4.5))
     sns.barplot(
-        data=df_kfold_all, x="Model", y="Mean Accuracy",
-        hue="Nilai K (Fold)", palette="viridis", ax=ax,
+        data=df_kfold_all,
+        x="Model",
+        y="Mean Accuracy",
+        hue="Nilai K (Fold)",
+        palette="viridis",
+        ax=ax,
     )
     ax.set_ylim(0.90, 1.00)
     ax.set_title("Rata-Rata Akurasi pada 3-Fold, 5-Fold, dan 10-Fold")
     ax.set_ylabel("Rata-Rata Akurasi")
     plt.setp(ax.get_xticklabels(), rotation=15, ha="right")
     fig.tight_layout()
-    return fig
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    buf.seek(0)
+    return Image.open(buf)
+
+
+grafik_kfold_img = buat_grafik_png()
+
 
 def df_fitur(idx):
     return pd.DataFrame({
@@ -78,9 +98,11 @@ def df_fitur(idx):
         "Skor Log-Prob (spam - ham)": np.round(selisih_skor[idx], 3),
     })
 
+
 tbl_top_spam = df_fitur(top_spam_idx)
 tbl_top_ham = df_fitur(top_ham_idx)
 idx_spam = list(nb_final.classes_).index("spam")
+
 
 def prediksi(sms):
     if not sms or not sms.strip():
@@ -96,7 +118,8 @@ def prediksi(sms):
     nz = x.nonzero()[1]
     kontrib = sorted(
         ((fitur[i], x[0, i] * selisih_skor[i]) for i in nz),
-        key=lambda t: abs(t[1]), reverse=True,
+        key=lambda t: abs(t[1]),
+        reverse=True,
     )[:6]
     chips = "".join(
         f'<span class="chip {"spam" if v > 0 else "ham"}">{html.escape(k)} '
@@ -127,6 +150,7 @@ def prediksi(sms):
       <div class="chips-wrap">{chips}</div>
     </div>
     """
+
 
 isi_metrik = "".join(
     f'<div class="metrik"><div class="angka">{v:.3f}</div><div class="kartu-sub">{k}</div></div>'
@@ -172,7 +196,9 @@ CSS = """
 """
 
 tema = gr.themes.Soft(
-    primary_hue="indigo", secondary_hue="violet", neutral_hue="slate",
+    primary_hue="indigo",
+    secondary_hue="violet",
+    neutral_hue="slate",
     font=[gr.themes.GoogleFont("Inter"), "ui-sans-serif", "system-ui", "sans-serif"],
 )
 
@@ -193,7 +219,11 @@ with gr.Blocks() as demo:
         with gr.Tab("Coba SMS"):
             with gr.Row():
                 with gr.Column(scale=5):
-                    inp = gr.Textbox(label="Isi SMS", placeholder="Ketik atau tempel SMS di sini...", lines=5)
+                    inp = gr.Textbox(
+                        label="Isi SMS",
+                        placeholder="Ketik atau tempel SMS di sini...",
+                        lines=5,
+                    )
                     with gr.Row():
                         tombol = gr.Button("Prediksi", variant="primary")
                         hapus = gr.Button("Hapus")
@@ -206,7 +236,10 @@ with gr.Blocks() as demo:
 
         with gr.Tab("Evaluasi Hold-out"):
             gr.HTML(html_data)
-            gr.Markdown("Hasil evaluasi hold-out model TF-IDF Trigram (1,3) pada data uji (20% data, stratified, random_state = 42).")
+            gr.Markdown(
+                "Hasil evaluasi hold-out model TF-IDF Trigram (1,3) pada data uji "
+                "(20% data, stratified, random_state = 42)."
+            )
             gr.HTML(html_metrik)
             gr.Markdown("**Matriks konfusi**")
             gr.Dataframe(cm, interactive=False)
@@ -216,12 +249,19 @@ with gr.Blocks() as demo:
         with gr.Tab("Cross-Validation"):
             gr.Markdown("**Rekap performa multi K-Fold (k = 3, 5, 10)**")
             gr.Dataframe(tbl_kfold, interactive=False)
-            gr.Plot(buat_grafik)
+            gr.Image(
+                value=grafik_kfold_img,
+                label="Rata-Rata Akurasi Cross-Validation",
+                interactive=False,
+            )
             gr.Markdown("**Rincian tiap lipatan: TF-IDF Trigram (10-Fold)**")
             gr.Dataframe(tbl_fold10, interactive=False)
 
         with gr.Tab("Fitur Paling Berpengaruh"):
-            gr.Markdown("Skor = selisih log-probabilitas fitur pada kelas spam dan ham (positif cenderung spam, negatif cenderung ham).")
+            gr.Markdown(
+                "Skor = selisih log-probabilitas fitur pada kelas spam dan ham "
+                "(positif cenderung spam, negatif cenderung ham)."
+            )
             with gr.Row():
                 with gr.Column():
                     gr.Markdown("**15 fitur penciri SPAM**")
